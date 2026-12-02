@@ -16,14 +16,13 @@ import org.jetbrains.exposed.sql.and
 import org.jetbrains.exposed.sql.selectAll
 import org.jetbrains.exposed.sql.transactions.transaction
 import reactor.core.publisher.Mono
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
-import java.time.LocalTime
 import java.time.MonthDay
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
-import java.time.temporal.ChronoUnit
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -55,15 +54,23 @@ class BirthdayScheduler {
     }
 
     fun start() {
-        val now = ZonedDateTime.now(getTimezone())
-        var firstRunTime = now.with(LocalTime.of(0, 0, 5)) // +5 seconds for time funkiness
-        if (now.isAfter(firstRunTime)) {
-            firstRunTime = firstRunTime.plus(1, ChronoUnit.DAYS)
-        }
+        scheduleNextRun()
+    }
 
-        val firstRunDelay = ChronoUnit.SECONDS.between(now, firstRunTime)
-        println("Sending first birthday message in ${firstRunDelay / 60} MINUTES")
-        scheduler.scheduleAtFixedRate(this::doStuff, firstRunDelay, 60 * 60 * 24, TimeUnit.SECONDS)
+    private fun scheduleNextRun() {
+        val now = ZonedDateTime.now(getTimezone())
+        val nextRun = nextBirthdayRun(now)
+        val delay = Duration.between(now, nextRun)
+        println("Next birthday check at $nextRun (in ${delay.toMinutes()} MINUTES)")
+        scheduler.schedule({
+            try {
+                doStuff()
+            } finally {
+                if (!scheduler.isShutdown) {
+                    scheduleNextRun()
+                }
+            }
+        }, delay.toNanos(), TimeUnit.NANOSECONDS)
     }
 
     fun doStuff() {
@@ -201,4 +208,9 @@ class BirthdayScheduler {
             error(e)
         }
     }
+}
+
+internal fun nextBirthdayRun(now: ZonedDateTime): ZonedDateTime {
+    val midnight = now.toLocalDate().atStartOfDay(now.zone).plusSeconds(5)
+    return if (midnight.isAfter(now)) midnight else midnight.plusDays(1)
 }
